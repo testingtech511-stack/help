@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PFX Key Extractor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical, quiet, trustworthy — a precise instrument for sensitive material.
+   IDEA: a lab bench: drop the sealed container in, give the key, read the labelled contents.
+   PICTURE: the working tool itself — drop well, password, then labelled output trays.
+   COLOUR and TYPE: white, ink #14110f, ultramarine #1d2bd8 accent; Spectral titles, Inter body, mono output.
+   LAYOUT: one centred column up to 920px; inputs on top, each key a card with format tabs. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#e9e9f2);--mute:light-dark(#5d5f6b,#9a9db0);--line:light-dark(#e2e3ea,#262838);--soft:light-dark(#f4f5fa,#151726);--acc:light-dark(#1d2bd8,#8b94ff);--accInk:light-dark(#fff,#0d0e18);--bad:light-dark(#b42318,#ff8a7a);--ok:light-dark(#1d7a46,#6fd39c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:920px;margin:0 auto;padding:clamp(24px,4vw,56px) max(5vw,16px) 64px}
+h1{font:500 clamp(32px,5vw,44px)/1.05 Spectral,Georgia,serif;margin:0 0 10px;text-wrap:balance}
+h2{font:500 24px/1.15 Spectral,Georgia,serif;margin:0}
+.lede{color:var(--mute);margin:0 0 28px;max-width:64ch}
+.lede b{color:var(--ink);font-weight:600}
+.bench{border:1px solid var(--line);border-radius:14px;padding:clamp(16px,3vw,28px);background:var(--soft);display:grid;gap:18px}
+.drop{border:2px dashed color-mix(in srgb,var(--acc) 45%,var(--line));border-radius:12px;background:var(--bg);padding:28px 18px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s;display:grid;gap:6px;justify-items:center}
+.drop:hover,.drop.over{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 6%,var(--bg))}
+.drop:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.drop svg{width:44px;height:44px;color:var(--acc)}
+.drop strong{font-weight:600}.drop small{color:var(--mute);font-size:13px}
+.drop.has strong{color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.field{flex:1 1 260px;display:grid;gap:6px}
+label{font-size:14px;font-weight:500}
+.pw{display:flex;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.pw:focus-within{outline:3px solid color-mix(in srgb,var(--acc) 40%,transparent)}
+.pw input{flex:1;border:0;background:none;color:inherit;font:16px Inter,sans-serif;padding:11px 12px;min-height:44px;outline:none}
+.pw button{border:0;border-left:1px solid var(--line);background:none;color:var(--mute);font:500 14px Inter;padding:0 14px;cursor:pointer;min-height:44px}
+button{font-family:inherit}
+.btn{border:0;border-radius:10px;background:var(--acc);color:var(--accInk);font:600 16px Inter;padding:0 22px;min-height:44px;cursor:pointer}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.ghost{background:none;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.btn:focus-visible,.tab:focus-visible,.copy:focus-visible,.pw button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.msg{border-radius:10px;padding:12px 14px;font-size:15px;display:none}
+.msg.show{display:block}
+.msg.err{background:color-mix(in srgb,var(--bad) 12%,var(--bg));color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 35%,transparent)}
+.msg.ok{background:color-mix(in srgb,var(--ok) 10%,var(--bg));color:var(--ok);border:1px solid color-mix(in srgb,var(--ok) 30%,transparent)}
+.opts{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:14px;color:var(--mute);align-items:center}
+.opts label{font-weight:400;display:flex;gap:6px;align-items:center;min-height:32px;cursor:pointer}
+.opts input{accent-color:var(--acc);width:16px;height:16px}
+.opts select{font:14px Inter;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px;min-height:32px}
+#out{display:grid;gap:22px;margin-top:28px}
+.card{border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.head{padding:18px clamp(16px,3vw,24px);display:grid;gap:10px;border-bottom:1px solid var(--line)}
+.meta{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;font-size:14px;margin:0}
+.meta dt{color:var(--mute)}.meta dd{margin:0;overflow-wrap:anywhere}
+.pill{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;background:color-mix(in srgb,var(--acc) 12%,transparent);color:var(--acc);margin-left:8px;vertical-align:3px;font-family:Inter}
+.pill.warn{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
+.sect{padding:16px clamp(16px,3vw,24px) 20px;display:grid;gap:10px}
+.sect+.sect{border-top:1px solid var(--line)}
+.sh{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.sh h3{margin:0;font-size:15px;font-weight:600}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;background:var(--soft);padding:4px;border-radius:10px}
+.tab{border:0;background:none;color:var(--mute);font:500 13px Inter;padding:6px 11px;border-radius:7px;cursor:pointer;min-height:34px}
+.tab[aria-selected=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 2px rgb(0 0 0/.12)}
+.box{position:relative}
+pre{margin:0;overflow:auto;max-height:340px;background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px 14px 14px;font:13px/1.5 "JetBrains Mono",ui-monospace,monospace;white-space:pre-wrap;word-break:break-all}
+.box.secret pre{filter:blur(6px);user-select:none}
+.veil{position:absolute;inset:0;display:none;place-items:center;border-radius:10px}
+.box.secret .veil{display:grid}
+.veil button{background:var(--bg);border:1px solid var(--line);color:var(--ink);font:600 14px Inter;border-radius:10px;padding:0 16px;min-height:44px;cursor:pointer;box-shadow:0 4px 18px rgb(0 0 0/.12)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.copy{border:1px solid var(--line);background:var(--bg);color:var(--ink);font:500 13px Inter;border-radius:8px;padding:0 12px;min-height:36px;cursor:pointer}
+.copy.done{color:var(--ok);border-color:var(--ok)}
+.note{font-size:13px;color:var(--mute);margin:0}
+footer{margin-top:40px;font-size:13px;color:var(--mute);border-top:1px solid var(--line);padding-top:16px}
+footer p{margin:0 0 6px}
+@media(max-width:600px){.sh{align-items:flex-start}.meta{grid-template-columns:1fr}.meta dt{margin-top:6px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>PFX key extractor</h1>
+  <p class="lede">Open a <b>.pfx / .p12</b> file and pull out its RSA private key (PEM or JWK) and public key (JWK or PEM). Everything runs <b>in this browser tab</b>: the file and password are never uploaded anywhere.</p>
+
+  <form class="bench" id="form" novalidate>
+    <div class="drop" id="drop" role="button" tabindex="0" aria-describedby="dropHint">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="10" y="20" width="28" height="20" rx="3"/><path d="M16 20v-5a8 8 0 0 1 16 0v5"/><circle cx="24" cy="29" r="2.4"/><path d="M24 31.4V35"/></svg>
+      <strong id="dropTitle">Drop a PFX file here, or choose one</strong>
+      <small id="dropHint">.pfx · .p12 — read locally, not uploaded</small>
+      <input type="file" id="file" accept=".pfx,.p12,application/x-pkcs12" hidden>
+    </div>
+    <div class="row">
+      <div class="field">
+        <label for="pass">PFX password</label>
+        <div class="pw">
+          <input id="pass" type="password" autocomplete="off" spellcheck="false" placeholder="Leave empty if the file has no password">
+          <button type="button" id="peek" aria-pressed="false">Show</button>
+        </div>
+      </div>
+      <button class="btn" id="go" type="submit" disabled>Extract keys</button>
+      <button class="btn ghost" id="clear" type="button">Clear</button>
+    </div>
+    <div class="opts" aria-label="JWK options">
+      <span>JWK options:</span>
+      <label><input type="checkbox" id="oKid" checked> kid (RFC 7638 thumbprint)</label>
+      <label><input type="checkbox" id="oX5c"> x5c / x5t certificate fields</label>
+      <label>use <select id="oUse"><option value="">—</option><option>sig</option><option>enc</option></select></label>
+      <label>alg <select id="oAlg"><option value="">—</option><option>RS256</option><option>RS384</option><option>RS512</option><option>PS256</option><option>RSA-OAEP</option><option>RSA-OAEP-256</option></select></label>
+      <label><input type="checkbox" id="oPretty" checked> pretty-print</label>
+    </div>
+    <div class="msg" id="msg" role="status" aria-live="polite"></div>
+  </form>
+
+  <section id="out" aria-label="Extracted keys"></section>
+
+  <footer>
+    <p>Handles RSA keys in PFX files from OpenSSL 3 (AES-256 / SHA-256), legacy PFX (3DES / RC2-40) and Windows certificate exports. EC keys are not supported.</p>
+    <p>Private keys are blurred until you choose to reveal them. Clear wipes the file, password and results from the page.</p>
+  </footer>
+</main>
+
+<script src="forge.min.js"></script>
+<script>
+// PFX extraction core (tested against OpenSSL-generated PFX files)
+function pfxCore(forge) {
+  const b64u = bytes => forge.util.encode64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const bnBytes = bn => { let a = bn.toByteArray(); while (a.length > 1 && a[0] === 0) a.shift(); return a.map(x => String.fromCharCode(x & 0xff)).join(''); };
+  const bn64 = bn => b64u(bnBytes(bn));
+  const hex = s => forge.util.bytesToHex(s).toUpperCase().replace(/(..)(?!$)/g, '$1:');
+  const dn = attrs => attrs.map(a => (a.shortName || a.name || a.type) + '=' + a.value).join(', ');
+  const nl = s => s.replace(/\r\n/g, '\n').trim();
+  const certDer = c => forge.asn1.toDer(forge.pki.certificateToAsn1(c)).getBytes();
+  const sha = (alg, s) => { const m = forge.md[alg].create(); m.update(s); return m.digest().getBytes(); };
+  function publicJwk(pub, cert) {
+    const n = bn64(pub.n), e = bn64(pub.e);
+    const jwk = { kty: 'RSA', n, e, kid: b64u(sha('sha256', JSON.stringify({ e, kty: 'RSA', n }))) };
+    if (cert) { const der = certDer(cert); jwk.x5c = [forge.util.encode64(der)]; jwk.x5t = b64u(sha('sha1', der)); jwk['x5t#S256'] = b64u(sha('sha256', der)); }
+    return jwk;
+  }
+  const privateParts = k => ({ d: bn64(k.d), p: bn64(k.p), q: bn64(k.q), dp: bn64(k.dP), dq: bn64(k.dQ), qi: bn64(k.qInv) });
+  function certInfo(c) {
+    const s = dn(c.subject.attributes), i = dn(c.issuer.attributes);
+    return { subject: s, issuer: i, selfSigned: s === i, serial: c.serialNumber.toUpperCase(),
+      notBefore: c.validity.notBefore, notAfter: c.validity.notAfter, sha256: hex(sha('sha256', certDer(c))),
+      pem: nl(forge.pki.certificateToPem(c)), rsa: !!(c.publicKey && c.publicKey.n), bits: c.publicKey && c.publicKey.n ? c.publicKey.n.bitLength() : null };
+  }
+  function extract(bytes, password) {
+    let asn1, p12;
+    try { asn1 = forge.asn1.fromDer(bytes); } catch (e) { throw new Error('This file is not a valid PFX/P12 (its DER structure could not be parsed).'); }
+    try { p12 = forge.pkcs12.pkcs12FromAsn1(asn1, false, password); }
+    catch (e) {
+      const m = String(e.message || e);
+      if (/MAC could not be verified|Invalid password/i.test(m)) throw new Error('Wrong password: the PFX integrity check (MAC) failed.');
+      if (/Unknown OID|Cannot read private key|not RSA/i.test(m)) throw new Error('The private key in this PFX is not RSA (probably an EC key). This tool handles RSA keys only.');
+      throw new Error('Could not open the PFX: ' + m);
+    }
+    const bagsOf = t => p12.getBags({ bagType: t })[t] || [];
+    const keyBags = bagsOf(forge.pki.oids.pkcs8ShroudedKeyBag).concat(bagsOf(forge.pki.oids.keyBag));
+    const certs = bagsOf(forge.pki.oids.certBag).filter(b => b.cert).map(b => ({ cert: b.cert, lk: (b.attributes.localKeyId || [])[0] }));
+    const keys = keyBags.filter(b => b.key).map(b => {
+      const k = b.key, lk = (b.attributes.localKeyId || [])[0];
+      const m = certs.find(c => c.cert.publicKey.n && c.cert.publicKey.n.equals(k.n)) || certs.find(c => lk && c.lk === lk);
+      const pub = forge.pki.setRsaPublicKey(k.n, k.e);
+      return { bits: k.n.bitLength(), friendlyName: (b.attributes.friendlyName || [])[0] || null,
+        cert: m ? certInfo(m.cert) : null, publicJwk: publicJwk(pub, m && m.cert), privateParts: privateParts(k),
+        pkcs8: nl(forge.pki.privateKeyInfoToPem(forge.pki.wrapRsaPrivateKey(forge.pki.privateKeyToAsn1(k)))),
+        pkcs1: nl(forge.pki.privateKeyToPem(k)),
+        publicPem: nl(forge.pki.publicKeyToPem(pub)), publicPkcs1: nl(forge.pki.publicKeyToRSAPublicKeyPem(pub)) };
+    });
+    const keyed = new Set(keys.filter(k => k.cert).map(k => k.cert.sha256));
+    const otherCerts = certs.map(c => Object.assign(certInfo(c.cert), { _c: c.cert })).filter(c => !keyed.has(c.sha256)).map(c => {
+      if (c.rsa) { c.publicJwk = publicJwk(c._c.publicKey, c._c); c.publicPem = nl(forge.pki.publicKeyToPem(c._c.publicKey)); }
+      delete c._c; return c;
+    });
+    return { keys, otherCerts };
+  }
+  return { extract };
+}
+
+{
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const drop = $('drop'), fileIn = $('file'), pass = $('pass'), go = $('go'), msg = $('msg'), out = $('out');
+  let fileBytes = null, fileName = '', result = null;
+  const sel = {}; // card index -> {priv, pub}
+  const revealed = new Set();
+
+  const say = (text, kind) => { msg.className = 'msg show ' + kind; msg.textContent = text; };
+  const hush = () => { msg.className = 'msg'; msg.textContent = ''; };
+
+  function setFile(f) {
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      const u8 = new Uint8Array(r.result); let s = '';
+      for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      fileBytes = s; fileName = f.name;
+      $('dropTitle').textContent = f.name; $('dropHint').textContent = (f.size / 1024).toFixed(1) + ' KB · click to choose a different file';
+      drop.classList.add('has'); go.disabled = false; hush(); out.innerHTML = ''; result = null; pass.focus();
+    };
+    r.onerror = () => say('Could not read that file.', 'err');
+    r.readAsArrayBuffer(f);
+  }
+  drop.addEventListener('click', () => fileIn.click());
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } });
+  fileIn.addEventListener('change', () => setFile(fileIn.files[0]));
+  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+  drop.addEventListener('drop', e => setFile(e.dataTransfer.files[0]));
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+
+  $('peek').addEventListener('click', e => { const show = pass.type === 'password'; pass.type = show ? 'text' : 'password'; e.target.textContent = show ? 'Hide' : 'Show'; e.target.setAttribute('aria-pressed', show); });
+
+  $('form').addEventListener('submit', e => {
+    e.preventDefault();
+    if (!fileBytes) { say('Choose a PFX file first.', 'err'); return; }
+    if (typeof forge === 'undefined') { say('The crypto library did not load. Reload the page and try again.', 'err'); return; }
+    go.disabled = true; go.textContent = 'Working…';
+    setTimeout(() => {
+      try {
+        result = pfxCore(forge).extract(fileBytes, pass.value);
+        revealed.clear(); Object.keys(sel).forEach(k => delete sel[k]);
+        const n = result.keys.length, c = result.otherCerts.length;
+        if (!n && !c) say('The PFX opened, but it contains no keys or certificates.', 'err');
+        else say('Opened ' + fileName + ': ' + n + ' private key' + (n === 1 ? '' : 's') + (c ? ', plus ' + c + ' other certificate' + (c === 1 ? '' : 's') + ' (chain)' : '') + '.', 'ok');
+        render();
+      } catch (err) { result = null; out.innerHTML = ''; say(err.message, 'err'); if (/password/i.test(err.message)) pass.select(); }
+      go.disabled = false; go.textContent = 'Extract keys';
+    }, 30);
+  });
+
+  $('clear').addEventListener('click', () => {
+    fileBytes = null; fileName = ''; result = null; pass.value = ''; fileIn.value = ''; out.innerHTML = ''; hush();
+    $('dropTitle').textContent = 'Drop a PFX file here, or choose one'; $('dropHint').textContent = '.pfx · .p12 — read locally, not uploaded';
+    drop.classList.remove('has'); go.disabled = true;
+  });
+  ['oKid', 'oX5c', 'oUse', 'oAlg', 'oPretty'].forEach(id => $(id).addEventListener('change', () => result && render()));
+
+  function shapeJwk(pubJwk, priv) {
+    const j = { kty: 'RSA' };
+    if ($('oUse').value) j.use = $('oUse').value;
+    if ($('oAlg').value) j.alg = $('oAlg').value;
+    if ($('oKid').checked) j.kid = pubJwk.kid;
+    j.n = pubJwk.n; j.e = pubJwk.e;
+    if (priv) Object.assign(j, priv);
+    if ($('oX5c').checked && pubJwk.x5c) { j.x5c = pubJwk.x5c; j.x5t = pubJwk.x5t; j['x5t#S256'] = pubJwk['x5t#S256']; }
+    return JSON.stringify(j, null, $('oPretty').checked ? 2 : 0);
+  }
+  const jwks = s => JSON.stringify({ keys: [JSON.parse(s)] }, null, $('oPretty').checked ? 2 : 0);
+
+  const PRIV = [['pkcs8', 'PKCS#8 PEM'], ['pkcs1', 'PKCS#1 PEM'], ['jwk', 'JWK']];
+  const PUB = [['jwk', 'JWK'], ['jwks', 'JWKS'], ['spki', 'PEM (SPKI)'], ['pkcs1', 'PKCS#1 PEM']];
+  function privText(k, f) { return f === 'pkcs8' ? k.pkcs8 : f === 'pkcs1' ? k.pkcs1 : shapeJwk(k.publicJwk, k.privateParts); }
+  function pubText(k, f) { return f === 'jwk' ? shapeJwk(k.publicJwk) : f === 'jwks' ? jwks(shapeJwk(k.publicJwk)) : f === 'spki' ? k.publicPem : k.publicPkcs1; }
+  const fmtDate = d => d.toISOString().slice(0, 10);
+  const expiry = c => { const now = new Date(); return c.notAfter < now ? '<span class="pill warn">expired</span>' : c.notBefore > now ? '<span class="pill warn">not yet valid</span>' : ''; };
+  const tabs = (i, group, list, cur) => '<div class="tabs" role="tablist">' + list.map(([v, l]) => `<button type="button" class="tab" role="tab" data-i="${i}" data-g="${group}" data-v="${v}" aria-selected="${v === cur}">${l}</button>`).join('') + '</div>';
+  const box = (id, text, secret) => `<div class="box${secret ? ' secret' : ''}" id="b-${id}"><pre id="p-${id}">${esc(text)}</pre><div class="veil"><button type="button" data-reveal="${id}">Reveal private key</button></div></div>`;
+  const acts = (id, secret) => `<div class="acts"><button type="button" class="copy" data-copy="${id}">Copy</button>${secret ? `<button type="button" class="copy" data-hide="${id}">Hide</button>` : ''}</div>`;
+  const certMeta = c => `<dl class="meta"><dt>Subject</dt><dd>${esc(c.subject)}</dd><dt>Issuer</dt><dd>${c.selfSigned ? 'Self-signed' : esc(c.issuer)}</dd><dt>Valid</dt><dd>${fmtDate(c.notBefore)} → ${fmtDate(c.notAfter)} ${expiry(c)}</dd><dt>Serial</dt><dd>${esc(c.serial)}</dd><dt>SHA-256</dt><dd>${esc(c.sha256)}</dd></dl>`;
+
+  function render() {
+    const html = result.keys.map((k, i) => {
+      const s = sel[i] || (sel[i] = { priv: 'pkcs8', pub: 'jwk' });
+      const pid = 'priv' + i, secret = !revealed.has(pid);
+      const name = k.cert ? (k.cert.subject.match(/CN=([^,]+)/) || [])[1] || k.cert.subject : k.friendlyName || 'Private key ' + (i + 1);
+      return `<article class="card"><div class="head"><h2>${esc(name)}<span class="pill">RSA ${k.bits}</span></h2>${k.cert ? certMeta(k.cert) : '<p class="note">No matching certificate was found in the file for this key.</p>'}</div>
+        <div class="sect"><div class="sh"><h3>Private key</h3>${tabs(i, 'priv', PRIV, s.priv)}</div>${box(pid, privText(k, s.priv), secret)}${acts(pid, !secret)}</div>
+        <div class="sect"><div class="sh"><h3>Public key</h3>${tabs(i, 'pub', PUB, s.pub)}</div>${box('pub' + i, pubText(k, s.pub))}${acts('pub' + i)}</div>
+        ${k.cert ? `<div class="sect"><div class="sh"><h3>Certificate</h3></div>${box('crt' + i, k.cert.pem)}${acts('crt' + i)}</div>` : ''}</article>`;
+    }).join('') + result.otherCerts.map((c, j) => {
+      const name = (c.subject.match(/CN=([^,]+)/) || [])[1] || c.subject;
+      return `<article class="card"><div class="head"><h2>${esc(name)}<span class="pill">${c.selfSigned ? 'root' : 'chain'} certificate</span></h2>${certMeta(c)}<p class="note">No private key for this certificate is in the file.</p></div>
+        ${c.publicJwk ? `<div class="sect"><div class="sh"><h3>Public key JWK</h3></div>${box('opub' + j, shapeJwk(c.publicJwk))}${acts('opub' + j)}</div>` : ''}
+        <div class="sect"><div class="sh"><h3>Certificate</h3></div>${box('ocrt' + j, c.pem)}${acts('ocrt' + j)}</div></article>`;
+    }).join('');
+    out.innerHTML = html;
+  }
+
+  out.addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.g) { const i = +t.dataset.i; sel[i][t.dataset.g] = t.dataset.v; render(); const b = out.querySelector(`[data-i="${i}"][data-g="${t.dataset.g}"][data-v="${t.dataset.v}"]`); if (b) b.focus(); return; }
+    if (t.dataset.reveal) { revealed.add(t.dataset.reveal); render(); return; }
+    if (t.dataset.hide) { revealed.delete(t.dataset.hide); render(); return; }
+    if (t.dataset.copy) {
+      const id = t.dataset.copy, text = $('p-' + id).textContent;
+      const done = ok => { t.textContent = ok ? 'Copied' : 'Select and copy manually'; t.classList.toggle('done', ok); setTimeout(() => { t.textContent = 'Copy'; t.classList.remove('done'); }, 1800); };
+      try { navigator.clipboard.writeText(text).then(() => done(true), () => done(false)); } catch (err) { done(false); }
+    }
+  });
+}
+</script>
+</body>
+</html>

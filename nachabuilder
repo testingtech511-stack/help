@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>NACHA file builder</title>
+<meta name="claude:search" content="A tool that turns a CSV of payments into a NACHA (ACH) file. A person drops in a CSV with name, ABA, account number, account type and amount, fills in batch settings such as effective date, SEC code and company ID, fixes flagged rows, then downloads the 94-column text file. Navy bands with a white form, an editable table and a colour-marked file preview. Also called an ACH file generator or CSV to ACH converter.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Mono:wght@400;500&family=Red+Hat+Text:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070f26);--ink:light-dark(#0f1a36,#e9edf8);--mute:light-dark(#515c78,#a5b0cc);--line:light-dark(#bcc5d8,#34436e);--field:light-dark(#fff,#0f1b3d);--soft:light-dark(#eef1f8,#101c40);--band:light-dark(#0b1f4b,#0c1c47);--hot:light-dark(#c90d54,#ff6ea3);--warn:light-dark(#8a5200,#f5bd62)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:700;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,46px)}h2{font-size:26px}p{margin:0}
+section,header{padding:clamp(24px,3.5vw,44px) max(16px,calc((100vw - 1240px)/2),4vw)}
+input,select,button{font:inherit;color:inherit}
+input:not([type=checkbox]):not([type=file]),select{width:100%;height:44px;padding:0 11px;border:1px solid var(--line);border-radius:6px;background:var(--field)}
+input[type=checkbox]{width:20px;height:20px;accent-color:#c90d54;flex:none;margin:0}
+button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:6px;background:transparent;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+.go{background:#e0115f;border-color:#e0115f;color:#fff}
+:focus-visible{outline:3px solid #6f9bff;outline-offset:2px}
+.bad{border-color:var(--hot)!important;box-shadow:0 0 0 1px var(--hot)}
+.err{color:var(--hot)}.wrn{color:var(--warn)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header{background:var(--band);color:#fff;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:center}
+header p{color:#ccd6f0;margin-top:12px;max-width:46ch}
+#drop{border:2px dashed #8ea3d8;border-radius:10px;padding:24px;display:grid;gap:12px;justify-items:start;background:#ffffff0d}
+#drop.over{background:#ffffff26;border-color:#fff}
+#drop p{margin:0;font-size:15px}#drop button:not(.go){border-color:#8ea3d8}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+@media(max-width:680px){header{grid-template-columns:minmax(0,1fr)}}
+</style>
+<header>
+  <div><h1>NACHA file builder</h1>
+  <p>Upload a payment CSV, set the batch details, and download a bank-ready ACH file. Everything is processed on this page; your CSV isn't uploaded anywhere.</p></div>
+  <div id="drop">
+    <strong>Drop a CSV here</strong>
+    <p>Columns: Name, ABA, Account Number, Account Type, Amount</p>
+    <input type="file" id="file" accept=".csv,.txt,.tsv,text/csv" tabindex="-1" aria-label="Payment CSV file">
+    <div class="row"><button class="go" id="pick">Choose CSV</button><button id="tmpl">Get CSV template</button></div>
+    <p id="loaded" role="status">Showing made-up sample data. Your CSV replaces it.</p>
+  </div>
+</header>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:18px 20px;margin-top:20px}
+.f{display:block;font-weight:600;font-size:15px}.f input,.f select{font-weight:400;margin-top:5px}
+.f small,.note{display:block;font-size:13.5px;font-weight:400;color:var(--mute);margin-top:4px}
+.f small.err{color:var(--hot)}.f small.wrn{color:var(--warn)}
+.ck{display:flex;gap:10px;align-items:center;min-height:44px;font-size:15px}
+details{margin-top:22px;border-top:1px solid var(--line)}summary{cursor:pointer;font-weight:600;padding:12px 0;min-height:44px}
+details .grid{margin-top:6px}
+</style>
+<section id="settings">
+  <h2>Batch settings</h2>
+  <div class="grid">
+    <label class="f">Company name<input id="company" maxlength="16" autocomplete="off"><small data-h="Up to 16 characters"></small></label>
+    <label class="f">Company ID<input id="companyId" maxlength="10" autocomplete="off"><small data-h="10 characters, assigned by your bank. Often 1 + EIN"></small></label>
+    <label class="f">Immediate destination ID<input id="dest" inputmode="numeric" maxlength="10" autocomplete="off"><small data-h="Your bank's 9-digit routing number"></small></label>
+    <label class="f">Immediate origin ID<input id="origin" maxlength="10" autocomplete="off"><small data-h="9 or 10 characters, from your bank"></small></label>
+    <label class="f">Effective date<input id="eff" type="date"><small data-h="The day payments should settle"></small></label>
+    <label class="f">SEC code<select id="sec"><option value="PPD">PPD – consumer accounts</option><option value="CCD">CCD – business accounts</option><option value="WEB">WEB – online-authorized debits</option><option value="TEL">TEL – phone-authorized debits</option></select><small data-h="Applies to every payment in the file"></small></label>
+    <label class="f">Entry description<input id="desc" maxlength="10" autocomplete="off"><small data-h="Up to 10 characters, shown on statements"></small></label>
+    <label class="f">Direction<select id="kind"><option value="C">Credits – pay money out</option><option value="D">Debits – collect money</option></select><small data-h="Applies to every payment in the file"></small></label>
+  </div>
+  <details id="more"><summary>Bank-specific options</summary>
+  <div class="grid">
+    <label class="f">Destination bank name<input id="destName" maxlength="23" autocomplete="off"><small data-h="Optional, up to 23 characters"></small></label>
+    <label class="f">Origin name<input id="originName" maxlength="23" autocomplete="off"><small data-h="Blank uses the company name"></small></label>
+    <label class="f">Originating bank routing (ODFI)<input id="odfi" inputmode="numeric" maxlength="9" autocomplete="off"><small data-h="Blank uses the immediate destination"></small></label>
+    <label class="f">File ID modifier<input id="mod" maxlength="1" value="A" autocomplete="off"><small data-h="Use B, C… for more files on the same day"></small></label>
+    <label class="f">Company descriptive date<input id="ddate" maxlength="6" autocomplete="off"><small data-h="Optional, up to 6 characters"></small></label>
+    <label class="f">Company discretionary data<input id="disc" maxlength="20" autocomplete="off"><small data-h="Optional, up to 20 characters"></small></label>
+    <label class="f">WEB / TEL payment type<select id="ptype"><option value="S">Single payment</option><option value="R">Recurring payment</option></select><small data-h="Only used with WEB and TEL"></small></label>
+    <label class="f">Line endings<select id="eol"><option value="crlf">Windows (CRLF)</option><option value="lf">Unix (LF)</option></select><small data-h="Most banks accept either"></small></label>
+  </div>
+  <label class="ck"><input type="checkbox" id="prenote">Make this a prenote file (zero-dollar account test)</label>
+  <label class="ck"><input type="checkbox" id="offset">Add a balancing offset entry (only if your bank asks for a balanced file)</label>
+  <div class="grid" id="offBox" hidden>
+    <label class="f">Offset account ABA<input id="offAba" inputmode="numeric" maxlength="9" autocomplete="off"><small data-h="Routing number of your own account"></small></label>
+    <label class="f">Offset account number<input id="offAcct" maxlength="17" autocomplete="off"><small data-h="The account funding or receiving the total"></small></label>
+    <label class="f">Offset account type<select id="offType"><option value="C">Checking</option><option value="S">Savings</option></select><small data-h=""></small></label>
+  </div></details>
+  <label class="ck"><input type="checkbox" id="remember">Remember these settings in this browser (never payments or the offset account)</label>
+</section>
+
+<style>
+#pay{background:var(--soft)}
+#pay h2{flex:1 1 200px}#pay .row button{background:var(--bg)}
+#mapBox .grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr))}
+table{width:100%;border-collapse:collapse;margin-top:16px}
+th{text-align:left;font-size:14px;padding:6px 4px;color:var(--mute)}
+td{padding:4px;vertical-align:top;border-top:1px solid var(--line)}
+td .m{font-size:13.5px;line-height:1.35;padding:2px 2px 4px}
+td.msg{border:0;padding-top:0}td.x{width:52px}td.x button{width:44px;padding:0;font-size:20px;background:transparent}
+.num input{text-align:right;font-variant-numeric:tabular-nums}
+#tb input,#tb select{padding:0 8px}
+@media(max-width:700px){thead{display:none}tbody{display:block;border-top:1px solid var(--line);padding:10px 0}tr{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px}td{border:0;padding:0}td::before{content:attr(data-l);font-size:13px;color:var(--mute)}td.msg,td.w{grid-column:1/-1}td.x{width:auto;align-self:end}td.x button{width:100%;font-size:15px}td.x button::after{content:" Remove"}}
+</style>
+<section id="pay">
+  <div class="row"><h2>Payments</h2>
+    <button id="only" aria-pressed="false">Show problems only</button><button id="undo" disabled>Undo</button><button id="add">Add row</button><button id="clear">Start blank</button></div>
+  <details id="mapBox" hidden><summary>Column matching</summary><div class="grid" id="maps"></div></details>
+  <table><thead><tr><th>Name<th>ABA<th>Account number<th>Account type<th>Amount<th><span hidden>Remove</span></tr></thead></table>
+  <div style="overflow:clip"><table id="tb" style="margin:0"></table></div>
+  <p id="none" class="note" hidden>No rows to show.</p>
+  <div class="row" id="pager" style="margin-top:14px" hidden><button id="prev">Previous</button><span id="pg"></span><button id="next">Next</button></div>
+</section>
+<style>
+#pay table{table-layout:fixed}#pay th:nth-child(1),#tb td:nth-child(1){width:26%}#pay th:nth-child(6){width:52px}
+@media(max-width:700px){#tb,#tb tbody{display:block}#tb td:nth-child(1){width:auto}}
+</style>
+
+<style>
+#prevw{background:var(--band);color:#fff;padding-bottom:44px}
+#prevw .note{color:#ccd6f0}#prevw button{border-color:#8ea3d8}
+#ins{margin:16px 0 10px;min-height:48px;font-size:15px;color:#dfe6f8}
+#ins b{color:#fff}
+#out{overflow-x:auto;background:#06122f;border-radius:8px;padding:16px;font:15px/1.9 "Red Hat Mono",ui-monospace,Consolas,monospace;white-space:pre}
+#out div{width:max-content}#out i{font-style:normal;cursor:pointer;padding:3px 0;color:#c6d3f5}#out i:nth-child(even){background:#ffffff14;color:#fff}
+#out i.on{background:#e0115f;color:#fff}
+#out .pad{color:#6d7ca8}
+#todo{margin:16px 0 0;padding-left:20px}
+#bar{position:sticky;bottom:0;background:var(--bg);border-top:2px solid #e0115f;padding:10px max(16px,calc((100vw - 1240px)/2),4vw);display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;z-index:2}
+#sum{flex:1 1 240px;font-size:15px}#sum b{font:700 21px "Red Hat Display",system-ui,sans-serif;font-variant-numeric:tabular-nums}#sum span{display:block}
+</style>
+<section id="prevw">
+  <h2>File preview</h2>
+  <p id="ins" role="status">Point at or tap any field to see what it is.</p>
+  <div id="out" tabindex="0" aria-label="NACHA file text"></div>
+  <ul id="todo" hidden></ul>
+  <p class="note" id="cut" hidden></p>
+</section>
+<div id="bar"><div id="sum" aria-live="polite"></div><button id="copy">Copy text</button><button class="go" id="save">Download file</button></div>
+
+<script>
+//CORE  Pure NACHA logic: no page access here.
+const N={};
+{
+const ascii=s=>String(s??'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/[^\x20-\x7e]/g,' ');
+const A=(s,n)=>ascii(s).trim().toUpperCase().slice(0,n).padEnd(n);
+const Z=(v,n)=>{const s=String(v);if(!/^\d+$/.test(s)||s.length>n)throw Error('Value does not fit its field');return s.padStart(n,'0')};
+const abaOk=s=>/^\d{9}$/.test(s)&&/^(0\d|1[0-2]|2[1-9]|3[0-2]|6[1-9]|7[0-2]|80)/.test(s)&&s!=='000000000'&&[...s].reduce((t,d,i)=>t+d*[3,7,1][i%3],0)%10===0;
+const ymd=d=>String(d.getFullYear()).slice(2)+Z(d.getMonth()+1,2)+Z(d.getDate(),2);
+const day=s=>{const p=/^(\d{4})-(\d\d)-(\d\d)$/.exec(s||'');return p&&new Date(+p[1],p[2]-1,+p[3])};
+
+// Federal Reserve holidays. A Saturday holiday is not moved; a Sunday one is observed on Monday.
+function holiday(d){
+  const m=d.getMonth()+1,n=d.getDate(),w=d.getDay(),nth=Math.ceil(n/7);
+  const fixed=[[1,1],[6,19],[7,4],[11,11],[12,25]];
+  const y=new Date(d.getFullYear(),m-1,n-1),is=x=>fixed.some(f=>f[0]===x.getMonth()+1&&f[1]===x.getDate());
+  if(is(d)||(w===1&&is(y)))return true;
+  return w===1&&((m===1&&nth===3)||(m===2&&nth===3)||(m===5&&n>24)||(m===9&&nth===1)||(m===10&&nth===2))||(w===4&&m===11&&nth===4);
+}
+const closed=d=>d.getDay()%6===0||holiday(d);
+function nextDay(from){const d=new Date(from.getFullYear(),from.getMonth(),from.getDate());do d.setDate(d.getDate()+1);while(closed(d));return d}
+
+function cents(s){
+  s=String(s??'').trim().replace(/^\$\s*/,'');
+  const m=/^(\d+|\d{1,3}(?:,\d{3})+)?(?:\.(\d*))?$/.exec(s);
+  if(!m||!(m[1]||m[2]))return null;
+  const f=(m[2]||'').replace(/0+$/,'');if(f.length>2)return null;
+  return +((m[1]||'0').replace(/,/g,''))*100+ +(f.padEnd(2,'0'));
+}
+const TYPES={C:['c','ck','chk','chq','checking','checkings','check','checkingaccount','dda','d','22','27'],S:['s','sv','sav','svg','saving','savings','savingsaccount','32','37']};
+const kindOf=s=>{const k=String(s??'').toLowerCase().replace(/[^a-z0-9]/g,'');return TYPES.C.includes(k)?'C':TYPES.S.includes(k)?'S':''};
+
+function account(s){
+  s=String(s??'').trim();
+  if(!s)return{e:'Account number is missing'};
+  if(/^\d(\.\d+)?e\+?\d+$/i.test(s))return{e:'Excel shortened this account number to scientific notation. Enter the full number'};
+  const v=s.replace(/\s+/g,'');
+  if(!/^[A-Za-z0-9-]+$/.test(v))return{e:'Account number has characters that are not allowed'};
+  if(!/\d/.test(v))return{e:'Account number has no digits'};
+  if(v.length>17)return{e:'Account number is longer than 17 characters'};
+  return{v,w:/^\d{15,}0$/.test(v)?'Excel can turn the last digits of long numbers into zeros. Check this account number':''};
+}
+function check(r,prenote){
+  const e={},w=[],o={};
+  o.name=ascii(r.name).trim();if(!o.name)e.name='Name is missing';
+  else if(o.name.length>22)w.push('Name will be cut to "'+o.name.slice(0,22).trim()+'"');
+  let a=String(r.aba??'').trim().replace(/[\s-]/g,'');
+  if(!a)e.aba='ABA is missing';
+  else if(/^\d{7,8}$/.test(a)&&abaOk(a.padStart(9,'0'))){a=a.padStart(9,'0');w.push('Leading zero restored: ABA is '+a)}
+  else if(!/^\d{9}$/.test(a))e.aba='ABA must be 9 digits';
+  else if(!abaOk(a))e.aba='ABA fails the routing number check. Look for a typo';
+  o.aba=a;
+  const c=account(r.acct);if(c.e)e.acct=c.e;if(c.w)w.push(c.w);o.acct=c.v;
+  o.type=kindOf(r.type);if(!o.type)e.type='Account type must be checking or savings';
+  o.cents=cents(r.amt);
+  if(prenote)o.cents=0;
+  else if(o.cents===null)e.amt=String(r.amt??'').trim()?'Amount must be a positive number with up to 2 decimals':'Amount is missing';
+  else if(!o.cents)e.amt='Amount is zero';
+  else if(o.cents>9999999999)e.amt='Amount is over the 99,999,999.99 limit';
+  o.id=ascii(r.id).trim();if(o.id.length>15)w.push('ID will be cut to 15 characters');
+  return{e,w,o};
+}
+function checkSet(s,now=new Date()){
+  const e={},w={};
+  const need=(k,t)=>{if(!ascii(s[k]).trim())e[k]=t};
+  need('company','Enter the company name');need('companyId','Enter the company ID');need('desc','Enter an entry description');need('origin','Enter the origin ID');
+  const id=(s.companyId||'').trim();
+  if(id&&!/^[A-Za-z0-9 -]{1,10}$/.test(id))e.companyId='Use up to 10 letters or digits';
+  else if(/^\d{9}$/.test(id))w.companyId='Only 9 digits. Many banks expect a 1 in front of an EIN';
+  else if(id&&id.length<10)w.companyId='Shorter than the usual 10 characters';
+  const or=(s.origin||'').trim();if(or&&!/^[A-Za-z0-9]{9,10}$/.test(or))e.origin='Must be 9 or 10 letters or digits';
+  if(!abaOk((s.dest||'').trim()))e.dest=(s.dest||'').trim()?'Not a valid 9-digit routing number':'Enter your bank\'s routing number';
+  if((s.odfi||'').trim()&&!abaOk(s.odfi.trim()))e.odfi='Not a valid 9-digit routing number';
+  if(!/^[A-Za-z0-9]$/.test(s.mod||''))e.mod='Use one letter or digit';
+  const d=day(s.eff),t=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+  if(!d||isNaN(d))e.eff='Choose a date';
+  else if(d.getFullYear()<2000||d.getFullYear()>2099)e.eff='Check the year';
+  else if(d<t)w.eff='This date is in the past';
+  else if(closed(d))w.eff='Weekend or bank holiday. Banks usually settle the next business day';
+  else if(+d===+t)w.eff='Today means Same Day ACH, which your bank must support';
+  if(/WEB|TEL/.test(s.sec)&&s.kind==='C')e.sec=s.sec+' is for debits here. Change the direction or use PPD or CCD';
+  const ds=(s.desc||'').toUpperCase().trim();
+  if(s.sec==='PPD'&&s.kind==='C'&&ds!=='PAYROLL'&&/PAY|SALARY|WAGE|BONUS/.test(ds))w.desc='If these are wages, Nacha requires PAYROLL';
+  if(s.sec==='WEB'&&s.kind==='D'&&ds!=='PURCHASE')w.desc='If these are online purchases, Nacha requires PURCHASE';
+  if(s.offset&&!s.prenote){
+    if(!abaOk((s.offAba||'').trim()))e.offAba='Enter a valid 9-digit routing number';
+    const c=account(s.offAcct);if(c.e)e.offAcct=c.e;
+  }
+  return{e,w};
+}
+
+// Returns {lines:[[label,text],...][], text, count, debit, credit}. Throws rather than emit a bad line.
+function build(s,rows,now=new Date()){
+  const cs=checkSet(s,now);if(Object.keys(cs.e).length)throw Error('Settings are incomplete');
+  if(!rows.length)throw Error('No payments');
+  const ent=rows.map(r=>{const c=check(r,s.prenote);if(Object.keys(c.e).length)throw Error('A payment has problems');return{...c.o,dir:s.kind}});
+  const total=ent.reduce((t,x)=>t+x.cents,0);
+  if(s.offset&&!s.prenote)ent.push({name:s.company,aba:s.offAba.trim(),acct:account(s.offAcct).v,type:s.offType,cents:total,id:'OFFSET',dir:s.kind==='C'?'D':'C'});
+  if(total>999999999999)throw Error('The batch total is too large for one file');
+  const dest=s.dest.trim(),odfi=((s.odfi||'').trim()||dest).slice(0,8);
+  let hash=0,deb=0,cr=0;
+  const lines=[];
+  const cid=A(s.companyId,10),both=ent.some(x=>x.dir==='C')&&ent.some(x=>x.dir==='D'),svc=both?'200':s.kind==='C'?'220':'225';
+  lines.push([['Record type','1'],['Priority code','01'],['Immediate destination',dest.padStart(10)],['Immediate origin',s.origin.trim().toUpperCase().padStart(10)],['File creation date',ymd(now)],['File creation time',Z(now.getHours(),2)+Z(now.getMinutes(),2)],['File ID modifier',s.mod.toUpperCase()],['Record size','094'],['Blocking factor','10'],['Format code','1'],['Destination name',A(s.destName,23)],['Origin name',A((s.originName||'').trim()||s.company,23)],['Reference code',' '.repeat(8)]]);
+  lines.push([['Record type','5'],['Service class code',svc],['Company name',A(s.company,16)],['Company discretionary data',A(s.disc,20)],['Company ID',cid],['SEC code',s.sec],['Entry description',A(s.desc,10)],['Company descriptive date',A(s.ddate,6)],['Effective entry date',ymd(day(s.eff))],['Settlement date (bank fills in)','   '],['Originator status code','1'],['Originating bank (ODFI)',odfi],['Batch number','0000001']]);
+  ent.forEach((x,i)=>{
+    hash+= +x.aba.slice(0,8);x.dir==='D'?deb+=x.cents:cr+=x.cents;
+    const tc=(x.type==='C'?20:30)+(x.dir==='C'?2:7)+(s.prenote?1:0);
+    lines.push([['Record type','6'],['Transaction code',String(tc)],['Receiving bank (ABA, first 8)',x.aba.slice(0,8)],['ABA check digit',x.aba[8]],['Account number',x.acct.padEnd(17)],['Amount in cents',Z(x.cents,10)],['Individual ID',A(x.id,15)],['Name',A(x.name,22)],[/WEB|TEL/.test(s.sec)?'Payment type code':'Discretionary data',/WEB|TEL/.test(s.sec)?s.ptype+' ':'  '],['Addenda indicator','0'],['Trace number',odfi+Z(i+1,7)]]);
+  });
+  const h=Z(hash%1e10,10),n=ent.length;
+  lines.push([['Record type','8'],['Service class code',svc],['Entry and addenda count',Z(n,6)],['Entry hash',h],['Total debits in cents',Z(deb,12)],['Total credits in cents',Z(cr,12)],['Company ID',cid],['Message authentication code',' '.repeat(19)],['Reserved',' '.repeat(6)],['Originating bank (ODFI)',odfi],['Batch number','0000001']]);
+  const blocks=Math.ceil((lines.length+1)/10);
+  lines.push([['Record type','9'],['Batch count','000001'],['Block count',Z(blocks,6)],['Entry and addenda count',Z(n,8)],['Entry hash',h],['Total debits in cents',Z(deb,12)],['Total credits in cents',Z(cr,12)],['Reserved',' '.repeat(39)]]);
+  while(lines.length%10)lines.push([['Block padding','9'.repeat(94)]]);
+  const txt=lines.map(l=>l.map(f=>f[1]).join(''));
+  if(txt.some(t=>t.length!==94))throw Error('Internal check failed: a record is not 94 characters');
+  const nl=s.eol==='lf'?'\n':'\r\n';
+  return{lines,text:txt.join(nl)+nl,count:n,debit:deb,credit:cr};
+}
+
+function parseCSV(t){
+  t=t.replace(/^\ufeff/,'');
+  const first=t.split(/\r?\n|\r/).find(l=>l.trim())||'',q=first.replace(/"[^"]*"/g,'');
+  const sep=[',','\t',';','|'].map(c=>[q.split(c).length,c]).sort((a,b)=>b[0]-a[0])[0][1];
+  const out=[];let row=[],c='',inQ=false;
+  for(let i=0;i<t.length;i++){const ch=t[i];
+    if(inQ){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else inQ=false}else c+=ch}
+    else if(ch==='"'&&!c.trim()){inQ=true;c=''}
+    else if(ch===sep){row.push(c);c=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(c);out.push(row);row=[];c=''}
+    else c+=ch}
+  if(inQ)throw Error('The CSV has an unclosed quotation mark, so rows cannot be read reliably.');
+  row.push(c);out.push(row);
+  return out.map(r=>r.map(x=>x.trim())).filter(r=>r.some(x=>x));
+}
+const COLS={name:['name','individualname','receivername','receiver','payee','payeename','recipient','recipientname','employee','employeename','vendor','vendorname','fullname','accountname'],
+aba:['aba','abanumber','abano','abarouting','abaroutingnumber','routing','routingnumber','routingno','rtn','bankrouting','routingaba'],
+acct:['accountnumber','account','acct','acctnumber','accountno','acctno','bankaccount','bankaccountnumber'],
+type:['accounttype','accttype','type','bankaccounttype'],
+amt:['amount','amt','paymentamount','payment','netpay','total','amountusd'],
+id:['id','individualid','idnumber','employeeid','vendorid','payeeid','individualidnumber']};
+function match(table){
+  const head=(table[0]||[]).map(h=>h.toLowerCase().replace(/[^a-z0-9]/g,'')),map={};
+  let hits=0;for(const k in COLS){map[k]=-1;for(const a of COLS[k]){const i=head.indexOf(a);if(i>=0){map[k]=i;hits++;break}}}
+  if(!hits&&table[0]&&table[0].some(x=>abaOk(x.replace(/\D/g,'').padStart(9,'0'))))return{header:false,map:{name:0,aba:1,acct:2,type:3,amt:4,id:-1}};
+  return{header:true,map};
+}
+Object.assign(N,{abaOk,cents,check,checkSet,build,parseCSV,match,nextDay,closed,kindOf,day});
+}
+//END
+
+{
+const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const usd=c=>(c/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+const KEYS=['company','companyId','dest','origin','eff','sec','desc','kind','destName','originName','odfi','mod','ddate','disc','ptype','eol','prenote','offset','offAba','offAcct','offType'];
+const TEXT=['company','companyId','dest','origin','desc','destName'],PRIVATE=['offAba','offAcct'],STORE='nacha-builder-settings',PAGE=100;
+const SAMPLE={company:'SAMPLE COMPANY',companyId:'1234567890',dest:'123456780',origin:'1234567890',desc:'PAYROLL',destName:'SAMPLE BANK'};
+const val=e=>e.type==='checkbox'?e.checked:e.value;
+const put=(k,v)=>{const e=$(k);if(e.type==='checkbox')e.checked=!!v;else e.value=v??''};
+const settings=()=>Object.fromEntries(KEYS.map(k=>[k,val($(k))]));
+const R=(name,aba,acct,type,amt,id='')=>({name,aba,acct,type,amt,id});
+let sample=true,touched=new Set(),page=0,only=false,csv=null,undo=[],result=null,tick=0,dl=null;
+let rows=[R('Dana Whitfield','111111118','4400128876','Checking','2,184.50'),R('Marcus Oyelaran','222222226','900317725','Savings','1,960.00'),R('Priya Raman','321321329','78120045531','Checking','2,415.75'),R('Luis Cordero','11111111','556201984','Checking','1,732.20')];
+let shown=[],checks=[];
+
+const dstr=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+put('eff',dstr(N.nextDay(new Date())));
+for(const k in SAMPLE)put(k,SAMPLE[k]);
+try{const s=JSON.parse(localStorage.getItem(STORE)||'null');if(s){for(const k of KEYS)if(k in s&&k!=='eff'&&!PRIVATE.includes(k)){put(k,s[k]);touched.add(k)}$('remember').checked=true}}catch{}
+
+function keep(){try{if($('remember').checked){const s=settings();for(const k of PRIVATE)delete s[k];delete s.eff;
+  // Untouched sample values must not come back later as if they were real.
+  for(const k of TEXT)if(sample&&!touched.has(k))s[k]='';
+  localStorage.setItem(STORE,JSON.stringify(s))}else localStorage.removeItem(STORE)}catch{}}
+function leaveSample(){if(!sample)return;sample=false;for(const k of TEXT)if(!touched.has(k))put(k,'')}
+function push(){undo.push({rows:rows.slice(),csv,sample});if(undo.length>30)undo.shift()}
+
+const COL=[['name','Name'],['aba','ABA'],['acct','Account number'],['type','Account type'],['amt','Amount']];
+function cell(r,k,l,i){
+  const at=`id="r${i}-${k}" data-i="${i}" data-k="${k}" aria-label="${l}, row ${i+1}"`;
+  if(k==='type'){const t=N.kindOf(r.type);return`<select ${at}>${t?'':`<option value="${esc(r.type)}">${esc(r.type)||'Choose'}</option>`}<option value="Checking"${t==='C'?' selected':''}>Checking</option><option value="Savings"${t==='S'?' selected':''}>Savings</option></select>`}
+  return`<input ${at} value="${esc(r[k])}" autocomplete="off"${k==='aba'?' inputmode="numeric"':k==='amt'?' inputmode="decimal"':''}>`}
+function analyse(){
+  const pre=$('prenote').checked,seen=new Map();
+  checks=rows.map(r=>N.check(r,pre));
+  checks.forEach((c,i)=>{if(Object.keys(c.e).length)return;const k=[c.o.aba,c.o.acct,c.o.cents].join('|');
+    if(seen.has(k))c.w.push('Same account and amount as row '+(seen.get(k)+1)+'. Check for a duplicate');else seen.set(k,i)});
+}
+function draw(){
+  analyse();
+  const idx=rows.map((_,i)=>i).filter(i=>!only||Object.keys(checks[i].e).length||checks[i].w.length);
+  const pages=Math.max(1,Math.ceil(idx.length/PAGE));page=Math.min(page,pages-1);
+  shown=idx.slice(page*PAGE,page*PAGE+PAGE);
+  $('tb').innerHTML=shown.map(i=>`<tbody><tr>${COL.map(([k,l])=>`<td data-l="${l}" class="${k==='amt'?'num':k==='name'?'w':''}">${cell(rows[i],k,l,i)}</td>`).join('')}<td class="x"><button data-del="${i}" aria-label="Remove row ${i+1}">×</button></td></tr><tr><td class="msg" colspan="6"><div class="m" id="m${i}"></div></td></tr></tbody>`).join('');
+  $('none').hidden=!!idx.length;$('none').textContent=rows.length?'No rows have problems.':'No payments yet. Choose a CSV or add a row.';
+  $('pager').hidden=pages<2;$('pg').textContent=`Page ${page+1} of ${pages}`;$('prev').disabled=!page;$('next').disabled=page>=pages-1;
+  $('undo').disabled=!undo.length;$('only').setAttribute('aria-pressed',only);$('only').textContent=only?'Show all rows':'Show problems only';
+  paint();
+}
+function paint(){
+  for(const i of shown){const c=checks[i],m=$('m'+i);if(!c||!m)continue;
+    for(const[k]of COL)$(`r${i}-${k}`).classList.toggle('bad',!!c.e[k]);
+    m.innerHTML=[...Object.values(c.e).map(t=>`<div class="err">Row ${i+1}: ${esc(t)}</div>`),...c.w.map(t=>`<div class="wrn">Row ${i+1}: ${esc(t)}</div>`)].join('');m.hidden=!m.innerHTML}
+  const s=settings(),cs=N.checkSet(s);
+  $('offBox').hidden=!s.offset;
+  for(const k of KEYS){const e=$(k),h=e.parentElement.querySelector('small');if(!h)continue;
+    h.textContent=cs.e[k]||cs.w[k]||h.dataset.h;h.className=cs.e[k]?'err':cs.w[k]?'wrn':'';e.classList.toggle('bad',!!cs.e[k])}
+  if(['destName','originName','odfi','mod','offAba','offAcct'].some(k=>cs.e[k]))$('more').open=true;
+  const bad=checks.filter(c=>Object.keys(c.e).length).length,warns=checks.filter(c=>c.w.length).length+Object.keys(cs.w).filter(k=>!cs.e[k]).length,se=Object.keys(cs.e);
+  const todo=[];
+  if(!rows.length)todo.push('Add at least one payment');
+  if(bad)todo.push(`Fix ${bad} payment${bad>1?'s':''} marked in the table`);
+  for(const k of se)todo.push(cs.e[k]);
+  result=null;
+  if(!todo.length)try{result=N.build(s,rows)}catch(e){todo.push(e.message)}
+  $('todo').hidden=!todo.length;$('todo').innerHTML=todo.map(t=>`<li>${esc(t)}</li>`).join('');
+  $('out').hidden=!result;$('ins').textContent=result?'Point at or tap any field to see what it is.':'The file appears here once these are done:';
+  if(result){const L=result.lines;
+    $('out').innerHTML=L.slice(0,150).map(l=>`<div>${l.map(([n,t])=>`<i data-n="${esc(n)}"${n==='Block padding'?' class="pad"':''}>${esc(t)}</i>`).join('')}</div>`).join('');
+    $('cut').hidden=L.length<=150;$('cut').textContent=`Showing the first 150 of ${L.length} lines. The download has all of them.`}
+  else $('cut').hidden=true;
+  $('save').disabled=$('copy').disabled=!result;
+  const n=rows.length,tot=checks.reduce((t,c)=>t+(c.o.cents||0),0);
+  $('sum').innerHTML=`<b>${usd(tot)}</b> ${s.kind==='C'?'credits':'debits'}, ${n} payment${n===1?'':'s'}<span class="${todo.length?'err':warns?'wrn':''}">${todo.length?`${bad+se.length+(rows.length?0:1)||1} to fix before download`:warns?`Ready, with ${warns} thing${warns>1?'s':''} to check`:'Ready to download'}${sample?' (sample data)':''}</span>`;
+}
+const soon=()=>{clearTimeout(tick);tick=setTimeout(()=>{analyse();paint()},150)};
+
+function fromCsv(){const h=csv.header?1:0;rows=csv.table.slice(h).map(r=>{const o={};for(const k in csv.map)o[k]=r[csv.map[k]]??'';return o})}
+function drawMap(open){
+  $('mapBox').hidden=!csv;if(!csv)return;
+  const w=Math.max(...csv.table.slice(0,50).map(r=>r.length)),names=Array.from({length:w},(_,i)=>csv.header&&csv.table[0][i]||'Column '+(i+1));
+  $('maps').innerHTML=[...COL,['id','Individual ID (optional)']].map(([k,l])=>`<label class="f">${l}<select id="map-${k}" data-map="${k}"><option value="-1">Not in file</option>${names.map((n,i)=>`<option value="${i}"${csv.map[k]===i?' selected':''}>${esc(n)}</option>`).join('')}</select></label>`).join('');
+  if(open)$('mapBox').open=true;
+}
+async function load(f){
+  const say=t=>$('loaded').textContent=t;
+  try{
+    const buf=new Uint8Array(await f.arrayBuffer());
+    if(buf[0]===0x50&&buf[1]===0x4b||buf[0]===0xd0&&buf[1]===0xcf)throw Error('That is an Excel workbook. In Excel, use Save As and choose CSV, then try again.');
+    let t;if(buf[0]===0xff&&buf[1]===0xfe)t=new TextDecoder('utf-16le').decode(buf);
+    else try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch{t=new TextDecoder('windows-1252').decode(buf)}
+    const table=N.parseCSV(t);if(!table.length)throw Error('That file is empty.');
+    const m=N.match(table);if(m.header&&table.length<2)throw Error('That file has a header but no payments.');
+    push();leaveSample();csv={table,...m};fromCsv();page=0;only=false;
+    const miss=COL.filter(([k])=>m.map[k]<0).map(c=>c[1]);
+    drawMap(miss.length>0);draw();
+    say(`${f.name}: ${rows.length} payment${rows.length===1?'':'s'} loaded.`+(miss.length?` Couldn't find ${miss.join(', ')}. Match the columns below.`:m.header?'':' No header row found, so columns were read in order.'));
+  }catch(e){say(e.message||'That file could not be read.')}
+}
+
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)load(f)};
+addEventListener('dragover',e=>{e.preventDefault();$('drop').classList.add('over')});
+addEventListener('dragleave',e=>{if(!e.relatedTarget)$('drop').classList.remove('over')});
+addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('over');const f=e.dataTransfer.files[0];if(f)load(f)});
+$('settings').addEventListener('input',e=>{if(e.target.id!=='remember')touched.add(e.target.id);keep();soon()});
+$('tb').addEventListener('input',e=>{const{i,k}=e.target.dataset;if(k){rows[i]={...rows[i],[k]:e.target.value};soon()}});
+$('tb').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){push();rows.splice(+b.dataset.del,1);draw()}});
+$('maps').addEventListener('change',e=>{push();csv={...csv,map:{...csv.map,[e.target.dataset.map]:+e.target.value}};fromCsv();draw()});
+$('only').onclick=()=>{only=!only;page=0;draw()};
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+$('add').onclick=()=>{push();rows.push(R('','','','Checking',''));only=false;page=1e9;draw();$(`r${rows.length-1}-name`).focus()};
+$('clear').onclick=()=>{push();leaveSample();rows=[];csv=null;drawMap();$('loaded').textContent='No file loaded.';keep();draw()};
+$('undo').onclick=()=>{const u=undo.pop();if(!u)return;rows=u.rows;csv=u.csv;
+  if(u.sample&&!sample){sample=true;for(const k in SAMPLE)if(!touched.has(k))put(k,SAMPLE[k]);$('loaded').textContent='Showing made-up sample data. Your CSV replaces it.'}
+  drawMap();draw()};
+
+const inspect=e=>{const t=e.target.closest('#out i');if(!t)return;
+  document.querySelector('#out i.on')?.classList.remove('on');t.classList.add('on');
+  let p=1,s=t;while(s=s.previousElementSibling)p+=s.textContent.length;
+  const v=t.textContent;$('ins').innerHTML=`<b>${esc(t.dataset.n)}</b>, position${v.length>1?`s ${p}–${p+v.length-1}`:' '+p}<br>${v.trim()?esc(v.trim()):'Blank'}`};
+$('out').addEventListener('pointerover',inspect);$('out').addEventListener('click',inspect);
+
+const hosted=!!self.claude?.use;
+if(hosted)self.claude.use('downloads').then(d=>dl=d).catch(()=>{});
+async function give(filename,data){
+  if(!hosted){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'text/plain'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);return'Download started: '+filename}
+  if(!dl)return'Downloads are not available in this view yet. Try again shortly, or use Copy text.';
+  try{await dl.save({filename,data});return'Saved '+filename}catch(e){return e?.code==='declined'?'Download cancelled.':'The file could not be saved here. Use Copy text instead.'}
+}
+const flash=t=>{const e=$('sum').querySelector('span');e.className='';e.textContent=t};
+$('save').onclick=async()=>{analyse();paint();if(!result)return;const s=settings();
+  flash(await give(`${sample?'SAMPLE_':''}NACHA_${s.eff.replace(/-/g,'')}_${s.sec}_${s.mod.toUpperCase()}.txt`,result.text))};
+$('copy').onclick=async()=>{analyse();paint();if(!result)return;try{await navigator.clipboard.writeText(result.text);flash('Copied the full file text')}catch{flash('Copying was blocked by the browser')}};
+$('tmpl').onclick=async()=>{$('loaded').textContent=await give('payments-template.csv','Name,ABA,Account Number,Account Type,Amount\r\nJane Sample,123456780,000123456789,Checking,100.00\r\n')};
+
+const hot=self.claude?.hot;
+hot?.snapshot?.(()=>{const s=settings();for(const k of PRIVATE)delete s[k];return{s,t:[...touched]}});
+const start=d=>{if(d?.s)for(const k of d.t||[])if(k in d.s){put(k,d.s[k]);touched.add(k)}draw()};
+draw();
+if(hot?.ready)hot.ready(start);else if(hot?.data)start(hot.data);
+}
+</script>
+</body></html>
